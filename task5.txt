@@ -1,0 +1,279 @@
+          
+5)Choose a specialization area (NLP, Time Series, or Computer Vision) and build an advanced data science project implementing deep learning techniques, containerized deployment, and production-ready ML pipeline with monitoring and scalability considerations
+
+
+
+
+
+
+                ┌──────────────┐
+                │ Data Sources │ (CSV, API, DB)
+                └──────┬───────┘
+                       ↓
+               ┌──────────────┐
+               │ Data Pipeline│ (Airflow)
+               └──────┬───────┘
+                       ↓
+         ┌──────────────────────────┐
+         │ Preprocessing + Feature  │
+         │ Engineering (spaCy)      │
+         └──────┬───────────────────┘
+                ↓
+      ┌─────────────────────┐
+      │ Deep Learning Model │ (BERT)
+      └──────┬──────────────┘
+             ↓
+   ┌───────────────────────┐
+   │ Model Registry (MLflow)│
+   └──────┬────────────────┘
+          ↓
+   ┌───────────────────────┐
+   │ FastAPI Inference API │
+   └──────┬────────────────┘
+          ↓
+   ┌───────────────────────┐
+   │ Docker + Kubernetes   │
+   └──────┬────────────────┘
+          ↓
+   ┌───────────────────────┐
+   │ Monitoring (Prometheus│
+   │ + Grafana)            │
+   └───────────────────────┘
+
+
+Project Structure
+==================
+
+
+cfip_nlp_project/
+│
+├── data/
+│   ├── raw/
+│   ├── processed/
+│
+├── notebooks/
+│   ├── eda.ipynb
+│   ├── model_experiments.ipynb
+│
+├── src/
+│   ├── ingestion/
+│   │   └── data_loader.py
+│   │
+│   ├── preprocessing/
+│   │   └── preprocess.py
+│   │
+│   ├── feature_engineering/
+│   │   └── embeddings.py
+│   │
+│   ├── model/
+│   │   ├── train.py
+│   │   ├── evaluate.py
+│   │   └── predict.py
+│   │
+│   ├── api/
+│   │   └── app.py
+│   │
+│   ├── pipeline/
+│   │   └── training_pipeline.py
+│
+├── docker/
+│   └── Dockerfile
+│
+├── k8s/
+│   ├── deployment.yaml
+│   ├── service.yaml
+│
+├── mlruns/  (MLflow)
+├── requirements.txt
+├── docker-compose.yml
+└── README.md
+
+3)requirements.txt
+pandas
+numpy
+scikit-learn
+torch
+transformers
+spacy
+fastapi
+uvicorn
+mlflow
+prometheus-client
+
+4)Data Ingestion
+import pandas as pd
+
+def load_data(path):
+    df = pd.read_csv(path)
+    return df
+
+def split_data(df):
+    from sklearn.model_selection import train_test_split
+    
+    train, test = train_test_split(df, test_size=0.2, random_state=42)
+    return train, test
+
+5)Preprocessing
+
+import spacy
+
+nlp = spacy.load("en_core_web_sm")
+
+def clean_text(text):
+    doc = nlp(str(text).lower())
+    tokens = [token.text for token in doc if not token.is_stop and token.is_alpha]
+    return " ".join(tokens)
+
+def preprocess_dataframe(df, text_column):
+    df[text_column] = df[text_column].apply(clean_text)
+
+    return df
+
+6)Model Training (BERT)
+import torch
+from transformers import BertTokenizer, BertForSequenceClassification, Trainer, TrainingArguments
+from sklearn.preprocessing import LabelEncoder
+from datasets import Dataset
+import mlflow
+
+class NLPTrainer:
+
+    def __init__(self):
+        self.tokenizer = BertTokenizer.from_pretrained("bert-base-uncased")
+        self.model = BertForSequenceClassification.from_pretrained(
+            "bert-base-uncased",
+            num_labels=3
+        )
+
+    def encode(self, examples):
+        return self.tokenizer(examples['text'], truncation=True, padding='max_length')
+
+    def prepare_data(self, df):
+        le = LabelEncoder()
+        df['label'] = le.fit_transform(df['label'])
+        dataset = Dataset.from_pandas(df[['text', 'label']])
+        dataset = dataset.map(self.encode, batched=True)
+        dataset.set_format(type='torch', columns=['input_ids', 'attention_mask', 'label'])
+        return dataset, le
+
+    def train(self, train_df, val_df):
+
+        train_data, le = self.prepare_data(train_df)
+        val_data, _ = self.prepare_data(val_df)
+
+        training_args = TrainingArguments(
+            output_dir="./results",
+            evaluation_strategy="epoch",
+            num_train_epochs=2,
+            per_device_train_batch_size=8
+        )
+
+        trainer = Trainer(
+            model=self.model,
+            args=training_args,
+            train_dataset=train_data,
+            eval_dataset=val_data
+        )
+
+        with mlflow.start_run():
+            trainer.train()
+            mlflow.pytorch.log_model(self.model, "model")
+
+        self.model.save_pretrained("model/")
+        self.tokenizer.save_pretrained("model/")
+
+
+7. Prediction
+import torch
+from transformers import BertTokenizer, BertForSequenceClassification
+
+class Predictor:
+
+    def __init__(self):
+        self.tokenizer = BertTokenizer.from_pretrained("model/")
+        self.model = BertForSequenceClassification.from_pretrained("model/")
+        self.model.eval()
+
+    def predict(self, text):
+        inputs = self.tokenizer(text, return_tensors="pt", truncation=True, padding=True)
+        outputs = self.model(**inputs)
+        probs = torch.nn.functional.softmax(outputs.logits, dim=1)
+        return torch.argmax(probs).item()
+
+8)Training Pipeline
+from src.ingestion.data_loader import load_data, split_data
+from src.preprocessing.preprocess import preprocess_dataframe
+from src.model.train import NLPTrainer
+
+def run_pipeline():
+
+    df = load_data("data/raw/customer_churn.csv")
+
+    df = df.rename(columns={"Review": "text", "Sentiment": "label"})
+
+    df = preprocess_dataframe(df, "text")
+
+    train_df, test_df = split_data(df)
+
+    trainer = NLPTrainer()
+    trainer.train(train_df, test_df)
+
+if __name__ == "__main__":
+    run_pipeline()
+
+9)FastAPI App
+from fastapi import FastAPI
+from src.model.predict import Predictor
+from prometheus_client import Counter
+
+app = FastAPI()
+predictor = Predictor()
+
+REQUEST_COUNT = Counter("request_count", "Total Requests")
+
+@app.middleware("http")
+async def count_requests(request, call_next):
+    REQUEST_COUNT.inc()
+    return await call_next(request)
+
+@app.get("/")
+def home():
+    return {"message": "NLP API Running"}
+
+@app.post("/predict")
+def predict(text: str):
+    result = predictor.predict(text)
+    return {"prediction": int(result)}
+
+10)Dockerfile
+FROM python:3.10
+
+WORKDIR /app
+
+COPY . .
+
+RUN pip install --no-cache-dir -r requirements.txt
+RUN python -m spacy download en_core_web_sm
+
+CMD ["uvicorn", "src.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+
+
+11)Run Instructions
+Step 1: Install dependencies
+
+pip install -r requirements.txt
+python -m spacy download en_core_web_sm
+
+Step 2: Train model
+
+python src/pipeline/training_pipeline.py
+
+Step 3: Run API
+uvicorn src.api.app:app --reload
+
+12. Docker Run
+docker build -t nlp-project -f docker/Dockerfile .
+docker run -p 8000:8000 nlp-project
+
+
+
